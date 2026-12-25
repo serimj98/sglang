@@ -678,14 +678,15 @@ class TestOutputStreamerTensorEmbeddings(unittest.TestCase):
 
         output = self._stream(list(batch))
 
-        self.assertEqual(len(output.tensor_embeddings), 1)
-        self.assertEqual(output.tensor_embeddings[0].tolist(), batch.tolist())
+        self.assertIsNone(output.tensor_embeddings)
+        self.assertEqual(output.tensor_embeddings_stacked.tolist(), batch.tolist())
 
     def test_mixed_embeddings_keep_per_request_rows_with_own_storage(self):
         batch = torch.arange(4.0).view(2, 2)
 
         output = self._stream([batch[0], [9.0, 9.0], batch[1]])
 
+        self.assertIsNone(output.tensor_embeddings_stacked)
         rows = output.tensor_embeddings
         self.assertEqual(len(rows), 3)
         self.assertIsNone(rows[1])
@@ -700,6 +701,7 @@ class TestOutputStreamerTensorEmbeddings(unittest.TestCase):
 
         output = self._stream([embedding])
 
+        self.assertIsNone(output.tensor_embeddings_stacked)
         self.assertEqual(len(output.tensor_embeddings), 1)
         self.assertEqual(output.tensor_embeddings[0].tolist(), [1.0, 2.0])
 

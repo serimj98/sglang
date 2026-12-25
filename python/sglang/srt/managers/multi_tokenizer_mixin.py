@@ -182,21 +182,14 @@ def _extract_output_ids_by_indices(
     return {"output_ids_flat": flat, "output_ids_offsets": offsets}
 
 
-def _extract_stacked_field_by_index(
-    output: BatchEmbeddingOutput, field_name: str, i: int
-):
-    states = getattr(output, field_name)
+def _extract_pooled_hidden_states_by_index(output: BatchEmbeddingOutput, i: int):
+    states = output.pooled_hidden_states
     if states is None:
         return None
-    # Stacked layout: one tensor holding a row per request. Clone the row so it
-    # does not pickle the whole stacked tensor.
+    # Stacked layout: one tensor holding a row per request.
     if len(states) == 1 and len(output.rids) > 1:
-        return [states[0][i].clone()]
+        return [states[0][i]]
     return [states[i]]
-
-
-def _extract_pooled_hidden_states_by_index(output: BatchEmbeddingOutput, i: int):
-    return _extract_stacked_field_by_index(output, "pooled_hidden_states", i)
 
 
 class _CannotSplitBatch(Exception):
@@ -270,6 +263,7 @@ _UNCHECKED_LENGTH_FIELDS = frozenset(
         "token_steps",
         "customized_info",
         "dp_ranks",
+        "tensor_embeddings",
     }
 )
 _NOT_SPLIT_FIELDS = frozenset(
@@ -281,7 +275,7 @@ _NOT_SPLIT_FIELDS = frozenset(
         "output_ids_flat",
         "output_ids_offsets",
         "pooled_hidden_states",
-        "tensor_embeddings",
+        "tensor_embeddings_stacked",
     }
 )
 
@@ -306,8 +300,10 @@ def _handle_output_by_index(output, i):
         split_fields["pooled_hidden_states"] = _extract_pooled_hidden_states_by_index(
             output, i
         )
-        split_fields["tensor_embeddings"] = _extract_stacked_field_by_index(
-            output, "tensor_embeddings", i
+        stacked = output.tensor_embeddings_stacked
+        # Clone so the split output does not serialize the whole stacked batch.
+        split_fields["tensor_embeddings_stacked"] = (
+            None if stacked is None else stacked[i : i + 1].clone()
         )
     else:
         split_fields.update(_extract_output_ids_by_indices(output, [i]))

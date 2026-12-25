@@ -13,6 +13,7 @@ from typing import (
     Dict,
     List,
     Optional,
+    Tuple,
 )
 
 import torch
@@ -85,18 +86,14 @@ def _scheduler_decode_latency(time_stats: SchedulerReqTimeStats) -> Optional[flo
     return None
 
 
-def _stack_tensor_embeddings(
+def _pack_tensor_embeddings(
     tensors: List[Optional[torch.Tensor]],
-) -> List[Optional[torch.Tensor]]:
-    """Pack per-request embedding tensors for IPC serialization.
+) -> Tuple[Optional[List[Optional[torch.Tensor]]], Optional[torch.Tensor]]:
+    """Return ``(per_request, stacked)`` for ``BatchEmbeddingOutput``; one is None.
 
-    Two layouts, disambiguated on the receiver side by length (as for pooled
-    hidden states; see tokenizer_manager.py):
-      Stacked:     [stacked_tensor(N, ...)] -- len 1, N > 1 requests
-      Non-stacked: [tensor_0 or None, ...]  -- len == N
-    Stacking pickles once instead of N times. A row that is a view of the
-    batch output would pickle the whole batch storage, so non-stacked rows
-    that are views get their own storage.
+    Rows are usually views of one host batch tensor, and pickling a view
+    serializes its whole storage. Same-shape rows are stacked into one tensor;
+    otherwise each view gets its own storage.
     """
     first = tensors[0]
     if (
@@ -107,11 +104,11 @@ def _stack_tensor_embeddings(
             for t in tensors
         )
     ):
-        return [torch.stack(tensors)]
+        return None, torch.stack(tensors)
     return [
         t.clone() if t is not None and t.untyped_storage().nbytes() > t.nbytes else t
         for t in tensors
-    ]
+    ], None
 
 
 @dataclass(kw_only=True, slots=True)
@@ -466,6 +463,12 @@ class SchedulerOutputStreamer:
                 # Non-stacked: some requests don't have PHS (None entries).
                 stacked_phs = phs_list
 
+        per_request_tensors = stacked_tensors = None
+        if has_tensor_embeddings:
+            per_request_tensors, stacked_tensors = _pack_tensor_embeddings(
+                tensor_embeddings
+            )
+
         self.send_to_detokenizer.send_output(
             BatchEmbeddingOutput(
                 rids=rids,
@@ -475,11 +478,8 @@ class SchedulerOutputStreamer:
                 request_stats=request_stats,
                 placeholder_tokens_idx=None,
                 placeholder_tokens_val=None,
-                tensor_embeddings=(
-                    _stack_tensor_embeddings(tensor_embeddings)
-                    if has_tensor_embeddings
-                    else None
-                ),
+                tensor_embeddings=per_request_tensors,
+                tensor_embeddings_stacked=stacked_tensors,
                 pooled_hidden_states=stacked_phs,
             )
         )
